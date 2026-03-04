@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <title>azerv1 | v1.5 Stabil</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <style>
+        :root { --neon: #00d2ff; --bg: #050508; }
+        body { margin: 0; background: var(--bg); color: white; font-family: sans-serif; overflow: hidden; }
+        
+        /* Ekran Yönetimi */
+        .screen { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 100; background: var(--bg); }
+        .active { display: flex; }
+
+        /* AR & Kamera */
+        #ar-layer { position: fixed; inset: 0; display: none; }
+        canvas { width: 100%; height: 100%; transform: scaleX(-1); object-fit: cover; }
+        video { display: none; }
+
+        /* Silüet Overlay */
+        #guide { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; opacity: 0.4; }
+        #guide svg { height: 70%; stroke: var(--neon); fill: none; stroke-width: 2; stroke-dasharray: 10; }
+
+        /* 3D Görüntüleyici Paneli */
+        #three-canvas-container { position: fixed; bottom: 0; left: 0; width: 100%; height: 50%; background: #111; border-top: 3px solid var(--neon); display: none; z-index: 200; }
+
+        /* Butonlar */
+        .btn { padding: 15px 40px; background: var(--neon); color: black; border: none; border-radius: 50px; font-weight: bold; cursor: pointer; margin-top: 20px; }
+        .hud { position: absolute; top: 20px; left: 20px; background: rgba(0,0,0,0.7); padding: 10px; border-radius: 5px; font-size: 12px; border-left: 3px solid var(--neon); }
+    </style>
+</head>
+<body>
+
+    <div class="screen active" id="scr-start">
+        <h2 style="color:var(--neon)">azerv1 PROTOKOLÜ</h2>
+        <p>Kamerayı başlatmak için dokunun</p>
+        <button class="btn" onclick="initSystem()">SİSTEMİ BAŞLAT</button>
+    </div>
+
+    <div id="ar-layer">
+        <video id="webcam" playsinline></video>
+        <canvas id="ar_canvas"></canvas>
+        <div id="guide">
+            <svg viewBox="0 0 100 200"><path d="M50,20 C40,20 40,40 50,40 C60,40 60,20 50,20 M50,40 L50,100 M30,60 L70,60 M50,100 L40,160 M50,100 L60,160"/></svg>
+        </div>
+        <div class="hud">DURUM: <span id="info">TARAMA HAZIR</span></div>
+        <button class="btn" id="cap-btn" style="position:absolute; bottom:30px; left:50%; transform:translateX(-50%);" onclick="handleCapture()">ÖN AÇI ÇEK</button>
+    </div>
+
+    <div id="three-canvas-container">
+        <div style="padding: 10px; font-size: 10px;">3D MODEL: DOKUN VE DÖNDÜR</div>
+    </div>
+
+<script>
+    let currentStep = 0; // 0: Front, 1: Side, 2: Back
+    const steps = ["ÖN AÇI ÇEK", "YAN AÇI ÇEK", "ARKA AÇI ÇEK", "MODELİ GÖR"];
+    
+    const videoElement = document.getElementById('webcam');
+    const canvasElement = document.getElementById('ar_canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const infoText = document.getElementById('info');
+
+    // SİSTEMİ BAŞLAT
+    async function initSystem() {
+        document.getElementById('scr-start').classList.remove('active');
+        document.getElementById('ar-layer').style.display = 'block';
+        
+        const pose = new Pose({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+        });
+
+        pose.setOptions({ modelComplexity: 1, smoothLandmarks: true, minDetectionConfidence: 0.5 });
+        pose.onResults(onPoseResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                canvasElement.width = videoElement.videoWidth;
+                canvasElement.height = videoElement.videoHeight;
+                await pose.send({image: videoElement});
+            },
+            width: 1280, height: 720
+        });
+        camera.start().catch(e => alert("Kamera Hatası: " + e));
+    }
+
+    function onPoseResults(results) {
+        canvasCtx.save();
+        canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+        canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+        if (results.poseLandmarks) {
+            drawConnectors(canvasCtx, results.poseLandmarks, POSE_CONNECTIONS, {color: '#00d2ff', lineWidth: 2});
+            drawLandmarks(canvasCtx, results.poseLandmarks, {color: '#ffffff', lineWidth: 1, radius: 3});
+        }
+        canvasCtx.restore();
+    }
+
+    function handleCapture() {
+        currentStep++;
+        if (currentStep < 3) {
+            document.getElementById('cap-btn').innerText = steps[currentStep];
+            infoText.innerText = steps[currentStep] + " MODU AKTİF";
+            // Silüeti biraz değiştirerek kullanıcıya ipucu verelim
+            document.getElementById('guide').style.transform = `rotateY(${currentStep * 45}deg)`;
+        } else {
+            document.getElementById('cap-btn').style.display = 'none';
+            document.getElementById('guide').style.display = 'none';
+            infoText.innerText = "3D MODEL OLUŞTURULDU";
+            startThreeJS();
+        }
+    }
+
+    // THREE.JS MODÜLÜ (Stabil & Etkileşimli)
+    function startThreeJS() {
+        const container = document.getElementById('three-canvas-container');
+        container.style.display = 'block';
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, container.clientWidth / container.clientHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        
+        renderer.setSize(container.clientWidth, container.clientHeight);
+        container.appendChild(renderer.domElement);
+
+        // Işıklandırma
+        const light = new THREE.DirectionalLight(0xffffff, 1);
+        light.position.set(0, 1, 2);
+        scene.add(light);
+        scene.add(new THREE.AmbientLight(0x404040));
+
+        // Temsili Avatar Mesh (Kapsül)
+        const geometry = new THREE.CapsuleGeometry(0.8, 2, 4, 16);
+        const material = new THREE.MeshPhongMaterial({ color: 0x00d2ff, wireframe: true });
+        const avatar = new THREE.Mesh(geometry, material);
+        scene.add(avatar);
+
+        camera.position.z = 5;
+
+        // BASİT DOKUNMATİK ETKİLEŞİM (OrbitControls olmadan stabil versiyon)
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+
+        container.addEventListener('mousedown', () => isDragging = true);
+        window.addEventListener('mouseup', () => isDragging = false);
+        container.addEventListener('mousemove', (e) => {
+            if (isDragging) {
+                const deltaMove = { x: e.offsetX - previousMousePosition.x, y: e.offsetY - previousMousePosition.y };
+                avatar.rotation.y += deltaMove.x * 0.01;
+                avatar.rotation.x += deltaMove.y * 0.01;
+            }
+            previousMousePosition = { x: e.offsetX, y: e.offsetY };
+        });
+
+        // Dokunmatik için (Mobil)
+        container.addEventListener('touchmove', (e) => {
+            const touch = e.touches[0];
+            avatar.rotation.y += 0.05; // Otomatik yavaş dönme hissi
+        });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            renderer.render(scene, camera);
+        }
+        animate();
+    }
+</script>
+</body>
+</html>
